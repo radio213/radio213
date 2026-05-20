@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>一圖流 Bento Grid 海報生成器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  </head>
+  <body class="min-h-screen bg-neutral-100 text-neutral-900">
+    <div class="mx-auto flex min-h-screen max-w-[1800px] flex-col gap-4 p-4 lg:flex-row lg:p-6">
+      <section class="w-full rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm lg:w-5/12 xl:w-4/12">
+        <div class="mb-4">
+          <h1 class="text-2xl font-black tracking-tight">一圖流 Bento Grid 海報生成器</h1>
+          <p class="mt-2 text-sm text-neutral-600">輸入原始文案後，系統會透過內嵌提示詞呼叫 Claude 生成 Apple 風格 Bento Grid 動態海報 HTML。</p>
+        </div>
+
+        <label for="sourceCopy" class="mb-2 block text-sm font-semibold text-neutral-700">產品文案</label>
+        <textarea
+          id="sourceCopy"
+          class="h-[52vh] w-full resize-none rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-sm leading-6 outline-none ring-pink-100 transition focus:border-pink-300 focus:ring"
+          placeholder="請貼上產品介紹、賣點、關鍵數據、CTA 等原始文案..."
+        ></textarea>
+
+        <div class="mt-4 flex items-center gap-3">
+          <button
+            id="generateBtn"
+            class="inline-flex items-center justify-center rounded-xl bg-neutral-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            開始生成海報
+          </button>
+          <span id="statusText" class="text-sm text-neutral-500">待命中</span>
+        </div>
+
+        <p class="mt-4 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-700">
+          安全建議：正式環境請將 Claude API Key 放在後端，前端只呼叫你的中介 API。
+        </p>
+      </section>
+
+      <section class="flex w-full flex-1 flex-col rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm lg:p-5">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-lg font-bold">即時預覽</h2>
+          <button
+            id="saveBtn"
+            class="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-pink-300 via-fuchsia-300 to-sky-300 px-4 py-2 text-sm font-bold text-neutral-900 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            disabled
+          >
+            保存為海報圖片
+          </button>
+        </div>
+
+        <div id="previewWrapper" class="relative flex-1 overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100">
+          <iframe id="previewFrame" title="Poster Preview" class="h-full w-full bg-white"></iframe>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      // ============================
+      // 1) 嚴格封裝的內嵌系統提示詞
+      // ============================
+      const NESTED_SYSTEM_PROMPT = `你是一位精通 Apple 發表會視覺風格與 Bento Grid（便當盒網格）佈局的「頂級網頁視覺設計師」。請基於使用者提供的產品介紹文章關鍵資訊，生成一個中文動態網頁展示。
+
+【核心設計規範】
+1. **版面控制**：盡量在一頁之內展示全部資訊，嚴格採用響應式佈局（RWD），優化 1920px 及以上的大型顯示器寬度。
+2. **極致色彩計畫**：
+   - 網頁整體背景色：\`#F8F6F5\`
+   - Bento 卡片背景色：純白色 (\`#FFFFFF\`)
+   - 核心文字顏色：極致深黑 (\`#010101\`)
+   - 高亮按鈕與強調文字背景：使用 \`#F69AAC\`、\`#DF95E3\`、\`#7DBDE9\` 的微調漸層色。
+3. **Bento 網格佈局**：卡片內採用「主標題簡短表述 + 大型視覺元素（大圖示/大數字）」的結構。強調超大字體（Giant Typography）突出核心數據，利用超大元素與小元素的比例形成強烈的「視覺反差感」。
+4. **字體美學**：中英文混用。中文大字體使用粗體（如粗襯線或現代粗黑），英文小字作為點綴裝飾。
+5. **數據可視化**：使用簡潔的「勾線圖形（Minimalist Line Graphics）」作為配圖或數據可視化元素。數據可引用在線圖表元件，但樣式與配色必須與主題 100% 一致。
+6. **科技感營造**：運用高亮色自身的透明度漸變（Opacity Gradient）製造現代科技感，但注意「不同高亮色之間不要互相漸變」，保持色彩純淨。
+7. **絕對地雷**：避免使用 Emoji 作為主要的 UI 圖示；絕對不要省略使用者的內容要點。
+
+【輸出要求】
+你只需輸出「唯一一個」被 \`\`\`html 包覆的完整可獨立運行 HTML 原始碼（包含 Tailwind CSS 3.0+ CDN 與 JavaScript），嚴禁包含任何額外的解釋文字。`;
+
+      const el = {
+        sourceCopy: document.getElementById('sourceCopy'),
+        generateBtn: document.getElementById('generateBtn'),
+        saveBtn: document.getElementById('saveBtn'),
+        statusText: document.getElementById('statusText'),
+        previewFrame: document.getElementById('previewFrame')
+      };
+
+      let latestHTML = '';
+
+      function setStatus(text) {
+        el.statusText.textContent = text;
+      }
+
+      function extractHtmlFromCodeBlock(rawText) {
+        const match = rawText.match(/```html\s*([\s\S]*?)```/i);
+        if (match?.[1]) return match[1].trim();
+        return rawText.trim();
+      }
+
+      async function generatePoster() {
+        const userCopy = el.sourceCopy.value.trim();
+        if (!userCopy) {
+          alert('請先輸入產品文案。');
+          return;
+        }
+
+        el.generateBtn.disabled = true;
+        el.saveBtn.disabled = true;
+        setStatus('生成中...');
+
+        try {
+          // ============================
+          // 2) 組裝「使用者文案 + 內嵌系統提示詞」並送往 API
+          // ============================
+          const payload = {
+            model: 'claude-sonnet-4-5',
+            max_tokens: 4096,
+            system: NESTED_SYSTEM_PROMPT,
+            messages: [
+              {
+                role: 'user',
+                content: `以下是使用者提供的產品原始文案，請依照系統規範輸出完整 HTML：\n\n${userCopy}`
+              }
+            ]
+          };
+
+          // 建議改為你自己的後端路由，例如 /api/generate
+          // 後端再安全地轉發到 Anthropic Claude API。
+          const response = await fetch('/api/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          if (!response.ok) {
+            throw new Error(`API request failed (${response.status})`);
+          }
+
+          const data = await response.json();
+          const rawText = data?.content?.[0]?.text || data?.output_text || '';
+          const generatedHtml = extractHtmlFromCodeBlock(rawText);
+
+          if (!generatedHtml) {
+            throw new Error('模型回傳內容為空。');
+          }
+
+          latestHTML = generatedHtml;
+          el.previewFrame.srcdoc = latestHTML;
+          el.saveBtn.disabled = false;
+          setStatus('生成完成');
+        } catch (error) {
+          console.error(error);
+          setStatus('生成失敗');
+          alert(`生成失敗：${error.message}`);
+        } finally {
+          el.generateBtn.disabled = false;
+        }
+      }
+
+      async function savePosterAsPNG() {
+        if (!latestHTML) {
+          alert('目前沒有可下載的海報，請先生成。');
+          return;
+        }
+
+        setStatus('截圖中...');
+        try {
+          const doc = el.previewFrame.contentDocument;
+          if (!doc?.body) throw new Error('無法讀取預覽內容。');
+
+          const target = doc.documentElement;
+          const canvas = await html2canvas(target, {
+            useCORS: true,
+            backgroundColor: null,
+            scale: Math.min(window.devicePixelRatio || 1.5, 2)
+          });
+
+          const link = document.createElement('a');
+          link.download = `bento-poster-${Date.now()}.png`;
+          link.href = canvas.toDataURL('image/png');
+          link.click();
+          setStatus('已下載 PNG');
+        } catch (error) {
+          console.error(error);
+          setStatus('截圖失敗');
+          alert(`下載失敗：${error.message}`);
+        }
+      }
+
+      el.generateBtn.addEventListener('click', generatePoster);
+      el.saveBtn.addEventListener('click', savePosterAsPNG);
+
+      el.previewFrame.srcdoc = `
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://cdn.tailwindcss.com"><\/script>
+</head>
+<body class="min-h-screen grid place-items-center bg-[#F8F6F5] text-[#010101]">
+  <div class="rounded-2xl border border-neutral-200 bg-white p-10 text-center shadow-sm">
+    <p class="text-2xl font-black">Preview Ready</p>
+    <p class="mt-2 text-sm text-neutral-500">請在左側輸入文案後點擊「開始生成海報」。</p>
+  </div>
+</body>
+</html>`;
+    </script>
+  </body>
+</html>
